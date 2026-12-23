@@ -13,11 +13,13 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "build": "tsc --noEmit && vite build",
-    "postinstall": "node scripts/ensure-chrome.mjs"
+    "postinstall": "tsx scripts/ensure-chrome.ts",
+    "predev": "tsx scripts/ensure-chrome.ts"
   },
   "dependencies": {
     "express": "^5.3.0",
     "papaparse": "^5.7.1",
+    "puppeteer": "24.38.0",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

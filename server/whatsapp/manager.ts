@@ -7,6 +7,7 @@ import type { WhatsAppState } from '../../shared/types';
 import { config } from '../config';
 import { errorMessage, logger } from '../lib/logger';
 import { withTimeout } from '../lib/timeout';
+import { ensureBrowser } from './browser';
 
 const { Client, LocalAuth } = wwebjs;
 
@@ -25,6 +26,10 @@ const IDLE: WhatsAppState = {
  */
 export class WhatsAppManager extends EventEmitter<{ state: [WhatsAppState] }> {
   private client: WClient | null = null;
+  /** Identifica a preparação do navegador em andamento (invalida se for cancelada). */
+  private preparing: symbol | null = null;
+  /** true depois de uma limpeza automática da sessão, para nunca entrar em laço. */
+  private recovered = false;
   private state: WhatsAppState = IDLE;
   /** Serializa operações de ciclo de vida (conectar, desconectar, encerrar). */
   private chain: Promise<void> = Promise.resolve();
@@ -40,7 +45,7 @@ export class WhatsAppManager extends EventEmitter<{ state: [WhatsAppState] }> {
   /** Inicia a conexão. Chamadas repetidas não abrem um segundo navegador. */
   connect(): Promise<void> {
     return this.enqueue(async () => {
-      if (!this.client) this.launch();
+      if (!this.client && !this.preparing) this.launch();
     });
   }
 
@@ -50,6 +55,7 @@ export class WhatsAppManager extends EventEmitter<{ state: [WhatsAppState] }> {
       const client = this.client;
       const wasReady = this.isReady();
       this.client = null;
+      this.preparing = null;
       this.update({ ...IDLE, detail: 'Encerrando sessão...' });
       if (client && wasReady) {
         await withTimeout(client.logout(), 20_000, 'Tempo esgotado ao desconectar').catch((error) =>
@@ -66,6 +72,7 @@ export class WhatsAppManager extends EventEmitter<{ state: [WhatsAppState] }> {
     return this.enqueue(async () => {
       const client = this.client;
       this.client = null;
+      this.preparing = null;
       await this.dispose(client);
     });
   }
@@ -105,13 +112,37 @@ export class WhatsAppManager extends EventEmitter<{ state: [WhatsAppState] }> {
     this.emit('state', this.state);
   }
 
+  /** Prepara o navegador (baixa o Chrome se faltar) e só então abre o WhatsApp. */
   private launch(): void {
+    const token = Symbol('launch');
+    this.preparing = token;
+    this.update({ ...IDLE, status: 'conectando', detail: 'Preparando o navegador...' });
+    ensureBrowser(config.chromePath, () =>
+      this.update({ detail: 'Baixando o Chrome (só na primeira vez, pode levar alguns minutos)...' }),
+    ).then(
+      (executablePath) => {
+        if (this.preparing !== token) return;
+        this.preparing = null;
+        this.start(executablePath);
+      },
+      (error) => {
+        if (this.preparing !== token) return;
+        this.preparing = null;
+        logger.error('Navegador indisponível', error);
+        this.update({ ...IDLE, error: errorMessage(error) });
+      },
+    );
+  }
+
+  private start(executablePath: string): void {
     const client = new Client({
       authStrategy: new LocalAuth({ dataPath: config.authDir }),
-      webVersionCache: { type: 'local', path: config.webCacheDir },
+      webVersionCache: { type: 'none' },
+      // Computadores lentos ou internet fraca levam mais que os 30s padrão para carregar o WhatsApp Web.
+      authTimeoutMs: 60_000,
       puppeteer: {
         headless: config.headless,
-        executablePath: config.chromePath,
+        executablePath,
         args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
         // O encerramento é controlado pelo próprio servidor.
         handleSIGINT: false,
@@ -131,6 +162,7 @@ export class WhatsAppManager extends EventEmitter<{ state: [WhatsAppState] }> {
         .then((qrDataUrl) =>
           current(() => {
             if (this.state.status === 'conectado') return;
+            this.recovered = false;
             this.update({ status: 'aguardando_qr', qrDataUrl, detail: null, error: null });
           }),
         )
@@ -154,6 +186,7 @@ export class WhatsAppManager extends EventEmitter<{ state: [WhatsAppState] }> {
     client.on('ready', () =>
       current(() => {
         logger.info('WhatsApp conectado');
+        this.recovered = false;
         this.update({
           status: 'conectado',
           qrDataUrl: null,
@@ -181,12 +214,45 @@ export class WhatsAppManager extends EventEmitter<{ state: [WhatsAppState] }> {
       (error) => {
         logger.error('Falha ao inicializar o WhatsApp', error);
         if (this.client === client) {
-          this.fail(client, `Não foi possível iniciar o WhatsApp: ${errorMessage(error)}`);
+          void this.handleInitFailure(client, error);
         } else {
           void this.dispose(client);
         }
       },
     );
+  }
+
+  /**
+   * Perfil de sessão corrompido (por exemplo, após o computador desligar no meio
+   * da conexão) faz o WhatsApp Web nunca carregar. Com internet funcionando, apaga
+   * a sessão local uma única vez e pede um novo QR Code automaticamente.
+   */
+  private async handleInitFailure(client: WClient, error: unknown): Promise<void> {
+    const message = `Não foi possível iniciar o WhatsApp: ${errorMessage(error)}`;
+    const stalled = /timeout|exceeded/i.test(errorMessage(error));
+    if (!stalled || this.recovered || !(await this.internetWorks())) {
+      if (this.client === client) this.fail(client, message);
+      return;
+    }
+    if (this.client !== client) return;
+    this.recovered = true;
+    logger.warn('A sessão salva não carregou: apagando e gerando um novo QR Code');
+    this.client = null;
+    this.update({ ...IDLE, status: 'conectando', detail: 'A sessão anterior não carregou. Preparando um novo QR Code...' });
+    await this.enqueue(async () => {
+      await this.dispose(client);
+      await this.removeSession();
+      if (!this.client && !this.preparing) this.launch();
+    }).catch((cause) => this.update({ ...IDLE, error: errorMessage(cause) }));
+  }
+
+  private async internetWorks(): Promise<boolean> {
+    try {
+      const response = await fetch('https://web.whatsapp.com/', { signal: AbortSignal.timeout(8000) });
+      return response.ok;
+    } catch {
+      return false;
+    }
   }
 
   private fail(client: WClient, message: string): void {

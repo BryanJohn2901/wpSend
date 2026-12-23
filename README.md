@@ -13,11 +13,12 @@ Não há deploy, nuvem nem API paga. A internet continua necessária, porque as 
 Requer Node.js 20.12 ou superior.
 
 ```bash
-npm install     # também baixa (e confere) o Chrome usado pelo Puppeteer
+npm install
 npm run dev
 ```
 
-Abra <http://localhost:5173>.
+Abra <http://localhost:5173>: o QR Code do WhatsApp aparece sozinho, sem precisar clicar em nada. Escaneie e pronto.
+Nas próximas vezes a sessão salva reconecta automaticamente.
 
 Para usar um Chrome/Chromium já instalado, copie `.env.example` para `.env` e preencha `CHROME_PATH`.
 
@@ -56,7 +57,6 @@ Formate a coluna de telefone como **Texto** para evitar notação científica.
 | Pasta | Conteúdo |
 | --- | --- |
 | `.wwebjs_auth/` | Sessão do WhatsApp. Trate como senha. |
-| `.wwebjs_cache/` | Cache do WhatsApp Web |
 | `data/` | Último disparo, com os dados dos leads |
 | `logs/` | Logs diários (sem o texto das mensagens) |
 
@@ -73,7 +73,7 @@ server/
   routes/          API e eventos em tempo real (SSE)
   lib/             log, timeout, proteção da API
 src/               interface React (components/, hooks/, lib/)
-scripts/           conferência do Chrome após o npm install
+scripts/           prepara o Chrome antes de iniciar
 tests/             testes automatizados
 ```
 
@@ -81,7 +81,8 @@ tests/             testes automatizados
 
 ## Problemas comuns
 
-- **Navegador não abre:** rode `node scripts/ensure-chrome.mjs` (precisa do `unzip`) ou defina `CHROME_PATH`.
+- **Navegador não abre / "Could not find Chrome":** o sistema usa o Chrome/Chromium/Edge instalado ou baixa um sozinho na primeira vez (precisa de internet e, no Linux, do `unzip`). Se nada funcionar, instale o Google Chrome ou defina `CHROME_PATH` no `.env`.
+- **WhatsApp não carrega ("auth timeout"):** a sessão salva pode estar corrompida. Com internet funcionando, o sistema apaga a sessão sozinho uma vez e mostra um novo QR Code.
 - **"The browser is already running":** feche outra execução do wpSend ou o Chrome que ficou aberto.
 - **"Porta ... em uso":** o sistema já está rodando em outro terminal (portas 3001 e 5173).
 - **QR Code não aparece:** use `HEADLESS=false` no `.env` para ver o navegador.

@@ -14,7 +14,6 @@ export const config = {
   chromePath: process.env.CHROME_PATH?.trim() || undefined,
   headless: process.env.HEADLESS !== 'false',
   authDir: path.join(root, '.wwebjs_auth'),
-  webCacheDir: path.join(root, '.wwebjs_cache'),
   dataDir: path.join(root, 'data'),
   logDir: path.join(root, 'logs'),
 } as const;
