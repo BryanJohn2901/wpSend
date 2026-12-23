@@ -1,0 +1,18 @@
+node_modules/
+dist/
+
+# Sessão e cache do WhatsApp (equivalem a uma senha: nunca versionar)
+.wwebjs_auth/
+.wwebjs_cache/
+
+# Dados de leads e logs
+data/
+logs/
+*.log
+*.csv
+!exemplos/*.csv
+
+.env
+.env.*
+!.env.example
+.DS_Store
